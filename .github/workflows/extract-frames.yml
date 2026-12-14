@@ -1,0 +1,101 @@
+name: Extract Frames from URL List to Repo
+
+on:
+  workflow_dispatch:
+    inputs:
+      urls_file:
+        description: "Path file daftar URL di repository"
+        required: true
+        default: "urls.txt"
+        type: string
+      mode:
+        description: "Mode ekstraksi ('interval' = per N detik, 'all' = tiap frame)"
+        required: true
+        default: "interval"
+        type: choice
+        options:
+          - interval
+          - all
+      interval_seconds:
+        description: "Interval detik (dipakai jika mode = interval)"
+        required: true
+        default: "1"
+        type: string
+      target_folder:
+        description: "Folder utama tujuan hasil frame di repository"
+        required: true
+        default: "frames_output"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  extract-frames:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install FFmpeg and yt-dlp
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install -U yt-dlp
+
+      - name: Process each URL in file
+        shell: bash
+        run: |
+          URLS_FILE="${{ inputs.urls_file }}"
+          if [ ! -f "$URLS_FILE" ]; then
+            echo "Error: File '$URLS_FILE' tidak ditemukan."
+            exit 1
+          fi
+
+          idx=0
+          while IFS= read -r raw_url || [ -n "$raw_url" ]; do
+            url="$(echo "$raw_url" | tr -d '\r' | xargs)"
+            [ -z "$url" ] && continue
+            case "$url" in
+              \#*) continue ;;
+            esac
+
+            idx=$((idx + 1))
+            tag="$(printf "video_%03d" "$idx")"
+            video_file="${tag}.mp4"
+            out_dir="${{ inputs.target_folder }}/${tag}"
+
+            echo "=== [$idx] Memproses URL: $url ==="
+            yt-dlp -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b" \
+              --merge-output-format mp4 \
+              -o "$video_file" \
+              "$url"
+
+            python extract_frames.py \
+              --video "$video_file" \
+              --output "$out_dir" \
+              --mode "${{ inputs.mode }}" \
+              --interval "${{ inputs.interval_seconds }}"
+
+            rm -f "$video_file"
+          done < "$URLS_FILE"
+
+      - name: Commit and push frames to repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${{ inputs.target_folder }}"
+          if git diff --staged --quiet; then
+            echo "Tidak ada perubahan file untuk di-commit."
+          else
+            git commit -m "Add extracted frames from ${{ inputs.urls_file }} (${{ inputs.mode }}, interval=${{ inputs.interval_seconds }}s)"
+            git push
+          fi
