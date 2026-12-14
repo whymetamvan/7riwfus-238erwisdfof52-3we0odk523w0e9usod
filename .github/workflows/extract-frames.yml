@@ -55,8 +55,6 @@ jobs:
 
       - name: Process each URL in file
         shell: bash
-        env:
-          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: |
           export PATH="$HOME/.deno/bin:$PATH"
 
@@ -65,14 +63,6 @@ jobs:
             echo "Error: File '$URLS_FILE' tidak ditemukan."
             exit 1
           fi
-
-          COOKIE_ARGS=()
-          if [ -n "$YOUTUBE_COOKIES" ]; then
-            printf "%s\n" "$YOUTUBE_COOKIES" > cookies.txt
-            COOKIE_ARGS=(--cookies cookies.txt)
-          fi
-
-          trap 'rm -f cookies.txt' EXIT
 
           idx=0
           while IFS= read -r raw_url || [ -n "$raw_url" ]; do
@@ -88,7 +78,9 @@ jobs:
             out_dir="${{ inputs.target_folder }}/${tag}"
 
             echo "=== [$idx] Memproses URL: $url ==="
-            yt-dlp "${COOKIE_ARGS[@]}" \
+            yt-dlp \
+              --js-runtimes deno \
+              --extractor-args "youtube:player_client=android,web" \
               -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b" \
               --merge-output-format mp4 \
               -o "$video_file" \
@@ -105,7 +97,6 @@ jobs:
 
       - name: Commit and push frames to repository
         run: |
-          rm -f cookies.txt
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "${{ inputs.target_folder }}"
